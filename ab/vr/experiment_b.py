@@ -13,6 +13,7 @@ import argparse
 import hashlib
 import json
 import logging
+import math
 import platform
 import time
 import traceback
@@ -60,9 +61,23 @@ def is_completed(campaign_dir: Path, model_name: str) -> bool:
 
     path = result_path(campaign_dir, model_name, get_device_type())
     try:
-        return json.loads(path.read_text(encoding="utf-8")).get("stages", {}).get("cleanup") in {"success", "failed"}
+        record = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return False
+    stages = record.get("stages") if isinstance(record, dict) else None
+    return isinstance(stages, dict) and stages.get("cleanup") in ("success", "failed")
+
+
+def persist_record(campaign_dir: Path, model_name: str, device_type: str, record: dict) -> None:
+    output = result_path(campaign_dir, model_name, device_type)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    failure_output = campaign_dir / "failed_benchmarks" / model_name / output.name
+    if not record["valid"]:
+        failure_output.parent.mkdir(parents=True, exist_ok=True)
+        atomic_json(failure_output, record)
+    atomic_json(output, record)
+    if record["valid"]:
+        failure_output.unlink(missing_ok=True)
 
 
 def cleanup_temporary_artifacts(onnx_path: Path) -> None:
@@ -106,7 +121,7 @@ def run_model(campaign_dirs: list[Path], work_dir: Path, model_name: str, row, l
     import ast
     import psutil
     import onnx
-    from ab.vr.inference_engine_runner import get_device_type, run_unity_benchmark
+    from ab.vr.inference_engine_runner import clear_model_assets, get_device_type, run_unity_benchmark
     from ab.vr.onnx_exporter import export_onnx
     from ab.vr.onnx_validator import eval_onnx_accuracy
 
@@ -133,12 +148,13 @@ def run_model(campaign_dirs: list[Path], work_dir: Path, model_name: str, row, l
     onnx_path = work_dir / "onnx_temp" / f"{model_name}.onnx"
     started = time.time()
     stage = "acquisition"
+    unity_attempted = False
     try:
-        for record in records.values():
-            record["stages"][stage] = "success"
         prm = row.get("prm", {})
         if isinstance(prm, str):
             prm = ast.literal_eval(prm)
+            row = row.copy()
+            row["prm"] = prm
         target_h = get_input_size(prm.get("transform", ""))
         input_shape, _ = infer_in_out_shapes(
             dataset=row.get("dataset", "cifar-10"), transform_str=prm.get("transform", "")
@@ -158,6 +174,7 @@ def run_model(campaign_dirs: list[Path], work_dir: Path, model_name: str, row, l
         }
         for record in records.values():
             record["export_configuration"] = export_configuration
+            record["stages"][stage] = "success"
 
         stage = "export"
         export_onnx(row, onnx_path, timeout_sec=120.0)
@@ -181,6 +198,7 @@ def run_model(campaign_dirs: list[Path], work_dir: Path, model_name: str, row, l
         for index, (campaign_dir, record) in enumerate(campaign_items):
             stage = "unity"
             try:
+                unity_attempted = True
                 unity = run_unity_benchmark(onnx_path, input_shape)
                 if not unity.get("success"):
                     raise RuntimeError(unity.get("error", "Unity returned success=false"))
@@ -188,22 +206,47 @@ def run_model(campaign_dirs: list[Path], work_dir: Path, model_name: str, row, l
                     raise RuntimeError("Unity result did not identify the B completion-aware timing protocol")
                 if unity.get("runtime") != "Unity Inference Engine" or unity.get("inference_engine_package") != INFERENCE_ENGINE_PACKAGE:
                     raise RuntimeError("Unity result identifies an unexpected runtime or package")
+                if unity.get("unity_version") != UNITY_VERSION:
+                    raise RuntimeError(f"unexpected Unity editor version: {unity.get('unity_version')}; expected {UNITY_VERSION}")
                 if unity.get("backend_cpu") != CPU_BACKEND or unity.get("backend_gpu") != GPU_BACKEND:
                     raise RuntimeError(f"unexpected B backends: {unity.get('backend_cpu')}, {unity.get('backend_gpu')}")
                 if unity.get("gpu_api") != "Vulkan" or "RTX 4090" not in unity.get("gpu_name", "") or "nvidia" not in unity.get("gpu_name", "").lower():
                     raise RuntimeError(f"unexpected GPU environment: {unity.get('gpu_name')} / {unity.get('gpu_api')}")
+                if unity.get("input_shape") != list(input_shape):
+                    raise RuntimeError(f"unexpected Unity input shape: {unity.get('input_shape')}; expected {list(input_shape)}")
+                output_shape = unity.get("output_shape")
+                if not isinstance(output_shape, list) or not output_shape or any(
+                    type(dimension) is not int or dimension <= 0 for dimension in output_shape
+                ):
+                    raise RuntimeError(f"invalid Unity output shape: {output_shape}")
                 for backend in ("cpu", "gpu"):
                     stats = unity.get(backend) or {}
-                    if stats.get("warmup_iterations") != WARMUPS or stats.get("measured_iterations") != ITERATIONS or len(stats.get("samples_ms") or []) != ITERATIONS:
+                    samples = stats.get("samples_ms")
+                    if (
+                        stats.get("warmup_iterations") != WARMUPS
+                        or stats.get("measured_iterations") != ITERATIONS
+                        or not isinstance(samples, list)
+                        or len(samples) != ITERATIONS
+                    ):
                         raise RuntimeError(f"{backend} iteration evidence is incomplete")
+                    timings = samples + [stats.get(key) for key in ("avg_ms", "min_ms", "max_ms", "std_dev_ms")]
+                    if any(type(value) not in (int, float) or not math.isfinite(value) or value < 0 for value in timings):
+                        raise RuntimeError(f"{backend} timing evidence contains invalid values")
                     if stats.get("completion_operation") != "Tensor<float>.DownloadToArray()":
                         raise RuntimeError(f"{backend} did not report blocking output materialization")
                 record["unity"] = unity
                 cpu, gpu = unity["cpu"], unity["gpu"]
                 record.update({
                     "iterations": ITERATIONS, "duration": int(gpu["avg_ms"] * 1_000_000), "unit": "gpu",
-                    "cpu_duration": int(cpu["avg_ms"] * 1_000_000), "cpu_min_duration": int(cpu["min_ms"] * 1_000_000), "cpu_max_duration": int(cpu["max_ms"] * 1_000_000), "cpu_std_dev": cpu["std_dev_ms"],
-                    "gpu_duration": int(gpu["avg_ms"] * 1_000_000), "gpu_min_duration": int(gpu["min_ms"] * 1_000_000), "gpu_max_duration": int(gpu["max_ms"] * 1_000_000), "gpu_std_dev": gpu["std_dev_ms"],
+                    "duration_unit": "ns",
+                    "cpu_duration": int(cpu["avg_ms"] * 1_000_000),
+                    "cpu_min_duration": int(cpu["min_ms"] * 1_000_000),
+                    "cpu_max_duration": int(cpu["max_ms"] * 1_000_000),
+                    "cpu_std_dev": cpu["std_dev_ms"] * 1_000_000,
+                    "gpu_duration": int(gpu["avg_ms"] * 1_000_000),
+                    "gpu_min_duration": int(gpu["min_ms"] * 1_000_000),
+                    "gpu_max_duration": int(gpu["max_ms"] * 1_000_000),
+                    "gpu_std_dev": gpu["std_dev_ms"] * 1_000_000,
                     "runtime": "Unity Inference Engine", "model_format": "onnx", "backend": GPU_BACKEND,
                     "unity_version": unity["unity_version"], "input_shape": unity["input_shape"], "output_shape": unity["output_shape"],
                 })
@@ -223,29 +266,32 @@ def run_model(campaign_dirs: list[Path], work_dir: Path, model_name: str, row, l
             record.update({"failure_type": classify_failure(stage, exc), "error": str(exc), "traceback": traceback.format_exc()})
             record["stages"][stage] = "failed"
         logger.exception("%s failed during B %s", model_name, stage)
-    finally:
-        try:
-            cleanup_temporary_artifacts(onnx_path)
-            for record in records.values():
-                record["stages"]["cleanup"] = "success"
-        except OSError as exc:
-            for record in records.values():
-                record["stages"]["cleanup"] = "failed"
-                record["cleanup_error"] = str(exc)
-                record["valid"] = False
-        device_type = get_device_type()
-        for campaign_dir, record in records.items():
-            record["benchmark_duration_sec"] = round(time.time() - started, 2)
-            record["host"] = {"device_type": device_type, "os_version": platform.platform(), "python_version": platform.python_version(), "cpu": platform.processor(), "logical_cpu_count": psutil.cpu_count(logical=True)}
-            output = result_path(campaign_dir, model_name, device_type)
-            output.parent.mkdir(parents=True, exist_ok=True)
-            atomic_json(output, record)
-            failure_output = campaign_dir / "failed_benchmarks" / f"{model_name}.json"
-            if record["valid"]:
-                failure_output.unlink(missing_ok=True)
-            else:
-                failure_output.parent.mkdir(parents=True, exist_ok=True)
-                atomic_json(failure_output, record)
+
+    device_type = get_device_type()
+    host = {"device_type": device_type, "os_version": platform.platform(), "python_version": platform.python_version(), "cpu": platform.processor(), "logical_cpu_count": psutil.cpu_count(logical=True)}
+    for campaign_dir, record in records.items():
+        record["benchmark_duration_sec"] = round(time.time() - started, 2)
+        record["host"] = host
+        persist_record(campaign_dir, model_name, device_type, record)
+
+    try:
+        if unity_attempted:
+            clear_model_assets()
+        cleanup_temporary_artifacts(onnx_path)
+        for record in records.values():
+            record["stages"]["cleanup"] = "success"
+    except OSError as exc:
+        for record in records.values():
+            record["stages"]["cleanup"] = "failed"
+            record["cleanup_error"] = str(exc)
+            record.setdefault("failure_type", "temporary_artifact_cleanup_failure")
+            record.setdefault("error", str(exc))
+            record["valid"] = False
+        logger.exception("%s failed during temporary artifact cleanup", model_name)
+
+    for campaign_dir, record in records.items():
+        record["benchmark_duration_sec"] = round(time.time() - started, 2)
+        persist_record(campaign_dir, model_name, device_type, record)
 
 
 def main() -> None:
@@ -266,6 +312,22 @@ def main() -> None:
     if args.all and args.models:
         parser.error("use either a model list or --all, not both")
 
+    from filelock import FileLock, Timeout
+
+    WORK_DIR.mkdir(parents=True, exist_ok=True)
+    # Each Unity invocation stages its model and result at fixed project paths.
+    lock = FileLock(WORK_DIR / "experiment_b.lock", timeout=0)
+    try:
+        lock.acquire()
+    except Timeout:
+        parser.error("another Experiment B invocation is using this checkout")
+    try:
+        run_campaigns(args, parser)
+    finally:
+        lock.release()
+
+
+def run_campaigns(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     from ab.vr.process_models import _discover_models_from_arch_hf
     model_configs = _discover_models_from_arch_hf(dataset="cifar-10")
     models = list(model_configs) if args.all else [name.strip() for name in (args.models or "").split(",") if name.strip()]
@@ -286,7 +348,10 @@ def main() -> None:
     logger.addHandler(logging.FileHandler(EXPERIMENT_ROOT / "experiment_b_opset12_all_versions.log" if args.all_versions else campaign_dirs[0] / "experiment_b.log", encoding="utf-8"))
     logger.addHandler(logging.StreamHandler())
     for campaign_dir in campaign_dirs:
-        atomic_json(campaign_dir / "manifest.json", {
+        manifest_path = campaign_dir / "manifest.json"
+        if manifest_path.exists():
+            continue
+        atomic_json(manifest_path, {
             "experiment": EXPERIMENT_NAME, "comparison_role": "primary_same_export_contract_runtime_comparison", "campaign": campaign_dir.name,
             "timing_protocol": TIMING_PROTOCOL, "population_configuration_source": "process_models._discover_models_from_arch_hf(dataset='cifar-10')",
             "models_requested": models, "unity_version": UNITY_VERSION, "runtime": "Unity Inference Engine", "inference_engine_package": INFERENCE_ENGINE_PACKAGE,

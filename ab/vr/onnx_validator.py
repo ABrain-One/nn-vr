@@ -6,7 +6,7 @@ import onnxruntime as ort
 def eval_onnx_accuracy(onnx_path, target_h, data_root):
     """
     Evaluates ONNX model accuracy on CIFAR-10 test set.
-    Validates up to 1000 samples for speed.
+    Validates up to 100 samples for speed.
     """
     session = ort.InferenceSession(str(onnx_path))
     input_name = session.get_inputs()[0].name
