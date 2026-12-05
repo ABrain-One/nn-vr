@@ -238,15 +238,14 @@ def run_model(campaign_dirs: list[Path], work_dir: Path, model_name: str, row, l
                 cpu, gpu = unity["cpu"], unity["gpu"]
                 record.update({
                     "iterations": ITERATIONS, "duration": int(gpu["avg_ms"] * 1_000_000), "unit": "gpu",
-                    "duration_unit": "ns",
                     "cpu_duration": int(cpu["avg_ms"] * 1_000_000),
                     "cpu_min_duration": int(cpu["min_ms"] * 1_000_000),
                     "cpu_max_duration": int(cpu["max_ms"] * 1_000_000),
-                    "cpu_std_dev": cpu["std_dev_ms"] * 1_000_000,
+                    "cpu_std_dev": cpu["std_dev_ms"],
                     "gpu_duration": int(gpu["avg_ms"] * 1_000_000),
                     "gpu_min_duration": int(gpu["min_ms"] * 1_000_000),
                     "gpu_max_duration": int(gpu["max_ms"] * 1_000_000),
-                    "gpu_std_dev": gpu["std_dev_ms"] * 1_000_000,
+                    "gpu_std_dev": gpu["std_dev_ms"],
                     "runtime": "Unity Inference Engine", "model_format": "onnx", "backend": GPU_BACKEND,
                     "unity_version": unity["unity_version"], "input_shape": unity["input_shape"], "output_shape": unity["output_shape"],
                 })

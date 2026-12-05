@@ -136,7 +136,7 @@ out/nn/stat/inference_engine_opset12_completion_aware_v1/ ... v6/
 
 The validation pilot uses its own `_validation` campaign. Failures are retained both in the per-model records and as host-specific copies. The driver writes per-model records for the requested repeats before deleting the shared temporary ONNX export and its sidecar. Each new record includes the outcome of that cleanup.
 
-New records report flattened durations and standard deviations in nanoseconds (`duration_unit: "ns"`). The nested `unity.cpu` and `unity.gpu` samples and summaries use milliseconds. In earlier records, the flattened `cpu_std_dev` and `gpu_std_dev` fields also used milliseconds.
+Flattened duration, minimum, and maximum fields remain integer nanoseconds. The flattened `cpu_std_dev` and `gpu_std_dev` fields remain in milliseconds for compatibility with the established NN-Dataset schema. The nested `unity.cpu` and `unity.gpu` timing samples and summaries use milliseconds.
 
 Keep `Assets/`, `Packages/` and `ProjectSettings/` under version control. Unity `Library/`, generated IDE files, `_work/`, local environments and raw output trees are ignored. `.gitignore` preserves these local files; it does not delete them.
 
