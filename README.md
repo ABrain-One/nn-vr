@@ -2,6 +2,8 @@
 
 NN-VR studies the deployment path from NN-Dataset/PyTorch through ONNX to Unity inference. The checked-in Unity project uses **Unity 6000.6.5f1** and **Unity Inference Engine 2.6.1**, the Sentis successor, for Experiment B. The completion-aware Barracuda baseline is preserved in Git history.
 
+The primary runtime entry point is `python -m ab.vr.experiment_b --help`. See [Experiment B setup and commands](#running-new-pipeline-work) to run one model or all six campaigns.
+
 ## Start here for project review
 
 The finalized retained-evidence artifact is in [paper_artifact/](paper_artifact/README.md). It supports the paper **From Barracuda to Sentis: Completion-Aware Compatibility Across 1,762 Vision Models in Unity**.
@@ -87,7 +89,7 @@ export UNITY_EDITOR_PATH=/absolute/path/to/Unity
 
 The Experiment B runner supports an explicit editor path and standard platform installation paths. Its recorded benchmark environment remains Linux, forced Vulkan and a physical NVIDIA RTX 4090. The Unity benchmark intentionally checks that GPU/API contract. Configuring a different editor location does not make this a portable CPU-only benchmark or a new scientifically equivalent hardware setup.
 
-The existing Unity installation scripts target the historical Unity 2022.3.62f3 Barracuda setup. They do not install the current Unity 6 project. Legacy Android tooling and shape-export diagnostics remain available for historical development, but are not required for offline paper verification.
+Experiment B runs in the Unity editor on the workstation. The Unity installation scripts target the historical Unity 2022.3.62f3 Barracuda setup. The Android and ADB tools belong to the legacy workflow.
 
 ### Experiment B commands
 
@@ -109,7 +111,7 @@ Run the established population across all six primary runtime campaigns:
 python -m ab.vr.experiment_b --all --all-versions
 ```
 
-Completed success and classified failure records are retained for resume. `--rerun` explicitly retries requested models. Use a separate checkout/output tree when preserving an existing campaign; do not overwrite the finalized evidence merely to inspect this project.
+The driver resumes from completed success and classified failure records. `--rerun` explicitly retries requested models for the current host. Each campaign keeps the `manifest.json` from its first invocation. Run one Experiment B process per checkout because Unity uses fixed staging paths. Use a separate checkout for an independent campaign with the same name.
 
 ### Recreating the Barracuda configuration
 
@@ -129,10 +131,12 @@ Experiment B writes primary per-model JSON records to:
 out/nn/stat/inference_engine_opset12_completion_aware_v1/ ... v6/
 ├── manifest.json
 ├── onnx/fp32/<model-configuration>/<host>.json
-└── failed_benchmarks/<model>.json
+└── failed_benchmarks/<model>/<host>.json
 ```
 
-The validation pilot uses its own `_validation` campaign. Export and validation failures are retained in the per-model records and failure copies, not treated as successful Unity invocations. The runner writes permanent results before removing each temporary ONNX artifact and sidecar.
+The validation pilot uses its own `_validation` campaign. Failures are retained both in the per-model records and as host-specific copies. The driver writes per-model records for the requested repeats before deleting the shared temporary ONNX export and its sidecar. Each new record includes the outcome of that cleanup.
+
+Flattened duration, minimum, and maximum fields remain integer nanoseconds. The flattened `cpu_std_dev` and `gpu_std_dev` fields remain in milliseconds for compatibility with the established NN-Dataset schema. The nested `unity.cpu` and `unity.gpu` timing samples and summaries use milliseconds.
 
 Keep `Assets/`, `Packages/` and `ProjectSettings/` under version control. Unity `Library/`, generated IDE files, `_work/`, local environments and raw output trees are ignored. `.gitignore` preserves these local files; it does not delete them.
 

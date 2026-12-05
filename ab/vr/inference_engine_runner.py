@@ -19,7 +19,7 @@ def _resolve_unity_executable() -> Path:
     """Honor an explicit editor path and preserve the recorded Linux setup."""
     override = os.environ.get("UNITY_EDITOR_PATH")
     if override:
-        return Path(override).expanduser()
+        return Path(override).expanduser().resolve()
     version = "6000.6.5f1"
     system = platform.system()
     if system == "Windows":
@@ -42,7 +42,7 @@ def get_device_type() -> str:
     return socket.gethostname()
 
 
-def _clear_model_assets() -> None:
+def clear_model_assets() -> None:
     # Unity creates a .meta file next to every copied ONNX asset. Remove only
     # the known transient model and its metadata, never arbitrary project data.
     for filename in (
@@ -50,6 +50,19 @@ def _clear_model_assets() -> None:
         "model_input_shape.json", "model_input_shape.json.meta",
     ):
         (UNITY_MODELS_DIR / filename).unlink(missing_ok=True)
+
+
+def _signal_unity(process: subprocess.Popen, *, force: bool) -> None:
+    try:
+        if platform.system() == "Windows":
+            if force:
+                process.kill()
+            else:
+                process.terminate()
+        else:
+            os.killpg(process.pid, signal.SIGKILL if force else signal.SIGTERM)
+    except ProcessLookupError:
+        pass
 
 
 def run_unity_benchmark(onnx_path: Path, input_shape: tuple[int, ...], timeout_sec: float = 300.0) -> dict:
@@ -62,7 +75,7 @@ def run_unity_benchmark(onnx_path: Path, input_shape: tuple[int, ...], timeout_s
 
     UNITY_MODELS_DIR.mkdir(parents=True, exist_ok=True)
     UNITY_RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    _clear_model_assets()
+    clear_model_assets()
     target_onnx = UNITY_MODELS_DIR / "model.onnx"
     shutil.copy2(onnx_path, target_onnx)
     (UNITY_MODELS_DIR / "model_input_shape.json").write_text(
@@ -72,8 +85,8 @@ def run_unity_benchmark(onnx_path: Path, input_shape: tuple[int, ...], timeout_s
     if data_file.is_file():
         shutil.copy2(data_file, UNITY_MODELS_DIR / "model.onnx.data")
 
-    for old_result in UNITY_RESULTS_DIR.glob("*_results.json"):
-        old_result.unlink()
+    result_file = UNITY_RESULTS_DIR / "_results.json"
+    result_file.unlink(missing_ok=True)
 
     command = [
         str(UNITY_EXE),
@@ -86,7 +99,9 @@ def run_unity_benchmark(onnx_path: Path, input_shape: tuple[int, ...], timeout_s
     print("RUNNING UNITY 6 INFERENCE ENGINE BENCHMARK...", flush=True)
     print(" ".join(command), flush=True)
     environment = os.environ.copy()
-    environment["VK_ICD_FILENAMES"] = "/usr/share/vulkan/icd.d/nvidia_icd.json"
+    nvidia_icd = Path("/usr/share/vulkan/icd.d/nvidia_icd.json")
+    if platform.system() == "Linux" and nvidia_icd.is_file():
+        environment.setdefault("VK_ICD_FILENAMES", str(nvidia_icd))
     process = subprocess.Popen(
         command,
         stdout=subprocess.PIPE,
@@ -97,28 +112,21 @@ def run_unity_benchmark(onnx_path: Path, input_shape: tuple[int, ...], timeout_s
     )
     try:
         stdout, stderr = process.communicate(timeout=timeout_sec)
-    except subprocess.TimeoutExpired as exc:
-        if platform.system() != "Windows":
-            try:
-                os.killpg(process.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-        else:
-            process.terminate()
+    except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
+        _signal_unity(process, force=False)
         try:
-            stdout, stderr = process.communicate(timeout=15)
+            process.communicate(timeout=15)
         except subprocess.TimeoutExpired:
-            if platform.system() != "Windows":
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-            else:
-                process.kill()
-            stdout, stderr = process.communicate()
-        raise RuntimeError(
-            f"Unity 6 benchmark timed out after {timeout_sec:g} seconds; its process group was terminated"
-        ) from exc
+            pass
+        finally:
+            # The editor may exit before another process in its group does.
+            _signal_unity(process, force=True)
+            process.wait()
+            process.stdout.close()
+            process.stderr.close()
+        if isinstance(exc, KeyboardInterrupt):
+            raise
+        raise RuntimeError(f"Unity 6 benchmark timed out after {timeout_sec:g} seconds") from exc
 
     if stdout:
         print("UNITY STDOUT:\n" + stdout, flush=True)
@@ -127,10 +135,8 @@ def run_unity_benchmark(onnx_path: Path, input_shape: tuple[int, ...], timeout_s
     if process.returncode != 0:
         raise RuntimeError(f"Unity 6 exited with code {process.returncode}")
 
-    json_files = list(UNITY_RESULTS_DIR.glob("*_results.json"))
-    if not json_files:
+    if not result_file.is_file():
         raise RuntimeError("No Unity 6 results JSON found.")
-    result_file = max(json_files, key=lambda path: path.stat().st_mtime)
     try:
         return json.loads(result_file.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
