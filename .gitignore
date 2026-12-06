@@ -86,11 +86,13 @@ latest_changes.patch
 /ab/vr/*.orig
 /ab/vr/*.rej
 
+# Local copies and preparation bundles for the standalone paper artifact.
+/paper_artifact/
+/paper_artifact_candidate*/
+
 # Private manuscript work, preparation bundles, and local release/audit files.
-# Keep the reviewed paper_artifact/ release tracked and unchanged.
 /arxiv_article_v*/
 /practicum_report_official_template/
-/paper_artifact_candidate*/
 /ARTICLE_V3_*.md
 /REFERENCE_PAPER_LESSONS.md
 /GITHUB_RELEASE_PRECHECK.md

@@ -4,27 +4,9 @@ NN-VR studies the deployment path from NN-Dataset/PyTorch through ONNX to Unity 
 
 ## Start here for project review
 
-The finalized retained-evidence artifact is in [paper_artifact/](paper_artifact/README.md). It supports the paper **From Barracuda to Sentis: Completion-Aware Compatibility Across 1,762 Vision Models in Unity**.
+The [standalone NN-VR reproducibility repository](https://github.com/alisyed3505/nn-vr-reproducibility) hosts the retained evidence and verification scripts for **From Barracuda to Sentis: Completion-Aware Compatibility Across 1,762 Vision Models in Unity**. The standalone repository is **private pending public release**.
 
-- [Public artifact release v1.0.0](https://github.com/ABrain-One/nn-vr/releases/tag/paper-v1-arxiv)
-- [Claim-to-evidence manifest](paper_artifact/RESULTS_MANIFEST.md)
-- [Paper figure/table map](paper_artifact/PAPER_OUTPUT_MAP.md)
-- [Experiment environment and limitations](paper_artifact/environment/EXPERIMENT_ENVIRONMENT.md)
-
-Reviewing the published results does not require Unity, model weights, PyTorch inference, or a GPU. From the repository root:
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r paper_artifact/analysis/scripts/requirements.txt
-cd paper_artifact
-sha256sum -c SHA256SUMS
-python analysis/scripts/verify_canonical_results.py --check-only
-```
-
-Expected: **347/347 PASS** and zero input-integrity failures. The `--check-only` flag leaves the checkout unchanged. These commands verify existing retained evidence; they do not rerun the original experiments.
-
-The artifact README documents optional table/figure reproduction, the pinned reference environment, and the distinction between immutable input hashes, scientific verification, and reference-output byte hashes.
+The [public artifact release v1.0.0](https://github.com/ABrain-One/nn-vr/releases/tag/paper-v1-arxiv) provides the downloadable archive and its checksum. The archive README documents how to run all 347 canonical checks offline and optionally reproduce the paper's tables and figures.
 
 ## Repository layout
 
@@ -37,14 +19,13 @@ nn-vr/
 │   ├── onnx_exporter.py
 │   └── onnx_validator.py
 ├── NNVRBenchmark/              # Unity Assets, Packages and ProjectSettings
-├── paper_artifact/             # Published, bounded reproducibility evidence
 ├── scripts/                    # Shape helpers and historical setup/diagnostics
 ├── main.py                     # Legacy general pipeline CLI
 ├── requirements.txt            # Pipeline Python dependencies
 └── EXPERIMENT_B_PROTOCOL.md    # Experiment B contract and campaign namespace
 ```
 
-Private manuscript drafts, practicum sources, raw campaign statistics, model caches, generated Unity state, temporary files and local ZIP bundles are intentionally ignored. The published `paper_artifact/` is a deliberate versioned exception; it contains the reviewed evidence, not the full raw campaign archive.
+Private manuscript drafts, practicum sources, raw campaign statistics, model caches, generated Unity state, temporary files, local ZIP bundles and local copies of the reproducibility artifact are intentionally ignored.
 
 ## Experiment protocols
 
@@ -61,7 +42,7 @@ See [Experiment B protocol](EXPERIMENT_B_PROTOCOL.md), [Experiment A timing note
 
 ## Running new pipeline work
 
-The following setup and commands perform real downloads, exports and benchmarks. They are separate from the retained-evidence review workflow above.
+The following setup and commands perform real downloads, exports and benchmarks.
 
 ### Python and model metadata
 
@@ -138,4 +119,4 @@ Keep `Assets/`, `Packages/` and `ProjectSettings/` under version control. Unity 
 
 ## Licensing
 
-The repository code uses the [MIT License](LICENSE). The published artifact has an explicit [license mapping](paper_artifact/LICENSE_NOTES.md): artifact-authored code is MIT, derived evidence/documentation is CC BY 4.0, and copied project-source snapshots retain their original notices. See [CITATION.cff](paper_artifact/CITATION.cff) for the three-author paper/artifact citation metadata.
+The repository code uses the [MIT License](LICENSE). The artifact's `LICENSE_NOTES.md` maps artifact-authored code to MIT and derived evidence and documentation to CC BY 4.0. Copied project-source snapshots retain their original notices. Its `CITATION.cff` provides the paper and artifact citation metadata. Both files are included in the public v1.0.0 archive.
