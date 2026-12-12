@@ -1,4 +1,4 @@
-# NN-VR: vision-model deployment in Unity
+# VR-Ready AI: Verification and Deployment in Virtual Reality
 
 NN-VR studies the deployment path from NN-Dataset/PyTorch through ONNX to Unity inference. The checked-in Unity project uses **Unity 6000.6.5f1** and **Unity Inference Engine 2.6.1**, the Sentis successor, for Experiment B. The completion-aware Barracuda baseline is preserved in Git history.
 
