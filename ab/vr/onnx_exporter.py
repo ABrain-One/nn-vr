@@ -79,9 +79,7 @@ def _export_worker(row_dict, dest_str, queue):
         dest = Path(dest_str)
         dest.parent.mkdir(parents=True, exist_ok=True)
 
-        # 4. Export to ONNX
-        # Barracuda 3.x officially supports up to opset 12. Opset 14+ has new math operations
-        # that will cause the VR headset to silently crash.
+        # Preserve the shared Experiment A/B export contract.
         torch.onnx.export(
             model,
             dummy,
@@ -97,7 +95,7 @@ def _export_worker(row_dict, dest_str, queue):
             dynamo=False,
         )
 
-        # Downgrade ONNX IR version for Barracuda compatibility
+        # Assign the frozen IR metadata version. The caller validates the saved model.
         model_onnx = onnx.load(dest)
         main_opsets = [entry.version for entry in model_onnx.opset_import if entry.domain in ("", "ai.onnx")]
         if main_opsets != [12]:
@@ -127,11 +125,18 @@ def export_onnx(row, out_path, *, timeout_sec=60):
     
     proc = ctx.Process(target=_export_worker, args=(row_dict, str(out_path), queue))
     proc.start()
-    proc.join(timeout=timeout_sec)
+    try:
+        proc.join(timeout=timeout_sec)
+        timed_out = proc.is_alive()
+    finally:
+        if proc.is_alive():
+            proc.terminate()
+            proc.join(timeout=5)
+            if proc.is_alive():
+                proc.kill()
+                proc.join()
 
-    if proc.is_alive():
-        proc.terminate()
-        proc.join(timeout=5)
+    if timed_out:
         raise TimeoutError(f"ONNX export exceeded {timeout_sec}s limit; process killed.")
 
     if queue.empty():

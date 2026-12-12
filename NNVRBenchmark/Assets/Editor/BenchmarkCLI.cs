@@ -67,15 +67,11 @@ public static class BenchmarkCLI
         try
         {
             AssetDatabase.Refresh();
-            var guids = AssetDatabase.FindAssets("t:ModelAsset", new[] { "Assets/Models" });
-            if (guids.Length == 0)
-                throw new Exception("No ModelAsset assets found in Assets/Models");
-
-            var assetPath = AssetDatabase.GUIDToAssetPath(guids[0]);
+            const string assetPath = "Assets/Models/model.onnx";
             result.model_name = Path.GetFileNameWithoutExtension(assetPath);
             var modelAsset = AssetDatabase.LoadAssetAtPath<ModelAsset>(assetPath);
             if (modelAsset == null)
-                throw new Exception("Failed to load ModelAsset.");
+                throw new Exception("Failed to load staged ModelAsset: " + assetPath);
 
             // Retain A's physical RTX 4090 / Vulkan environment rather than
             // silently accepting a Mesa or llvmpipe software fallback.
@@ -103,7 +99,9 @@ public static class BenchmarkCLI
             result.cpu = BenchmarkBackend(model, inputShape, BackendType.CPU, out result.backend_cpu, out cpuOutputShape);
             int[] gpuOutputShape;
             result.gpu = BenchmarkBackend(model, inputShape, BackendType.GPUCompute, out result.backend_gpu, out gpuOutputShape);
-            result.output_shape = gpuOutputShape ?? cpuOutputShape;
+            if (!cpuOutputShape.SequenceEqual(gpuOutputShape))
+                throw new Exception("CPU and GPUCompute returned different output shapes.");
+            result.output_shape = gpuOutputShape;
 
             result.runtime = "Unity Inference Engine";
             result.inference_engine_package = "com.unity.ai.inference@2.6.1";

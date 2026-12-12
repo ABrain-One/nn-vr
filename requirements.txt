@@ -7,3 +7,4 @@ psutil
 pytest
 onnxscript
 onnxruntime
+filelock

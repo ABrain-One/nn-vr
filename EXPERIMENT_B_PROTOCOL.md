@@ -8,8 +8,8 @@ modified.
 ## Primary comparison
 
 - Runtime: Unity 6000.6.5f1 with `com.unity.ai.inference@2.6.1`.
-- Export contract: `torch.onnx.export(dynamo=False)`, ONNX main opset 12, IR 7,
-  FP32, and the established CIFAR-10 model population.
+- Export contract: `torch.onnx.export(dynamo=False)`, ONNX main opset 12, IR
+  version metadata set to 7, FP32, and the established CIFAR-10 model population.
 - Timing: five warm-ups and 20 measured iterations per backend. Every
   iteration schedules the model, obtains its output, and calls the blocking
   `Tensor<float>.DownloadToArray()` before stopping the timer.
